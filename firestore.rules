@@ -1,0 +1,996 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChatId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 260
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUsername(val) {
+      return isValidString(val, 3, 30)
+        && val.matches('^[a-z0-9_.]+$')
+        && !val.matches('^\\..*')
+        && !val.matches('.*\\.$')
+        && !val.matches('.*\\.\\..*');
+    }
+
+    function isValidDateOfBirth(val) {
+      return val is string
+        && val.size() <= 10
+        && (val == '' || val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    function isValidPhotoUrl(val) {
+      return val is string
+        && val.size() <= 32000
+        && (
+          val == ''
+          || (val.size() <= 500 && val.matches('^https://.*'))
+          || val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function isParticipantData(data) {
+      return data.participantA == request.auth.uid
+        || data.participantB == request.auth.uid
+        || ('participantAOwner' in data && data.participantAOwner == request.auth.uid)
+        || ('participantBOwner' in data && data.participantBOwner == request.auth.uid);
+    }
+
+    function isMyProfileInChat(profileId, data) {
+      return profileId == request.auth.uid
+        || (data.participantA == profileId && 'participantAOwner' in data && data.participantAOwner == request.auth.uid)
+        || (data.participantB == profileId && 'participantBOwner' in data && data.participantBOwner == request.auth.uid);
+    }
+
+    function ownerMatchesPublicUser(profileId, claimedOwner) {
+      return get(/databases/$(database)/documents/publicUsers/$(profileId)).data.get('ownerUid', profileId) == claimedOwner;
+    }
+
+    function isBlockedBetween(ownerA, profileA, ownerB, profileB) {
+      return exists(/databases/$(database)/documents/users/$(ownerA)/blocks/$(profileB))
+        || exists(/databases/$(database)/documents/users/$(ownerB)/blocks/$(profileA));
+    }
+
+    function isFollowingProfile(followerProfileId, targetProfileId) {
+      return exists(/databases/$(database)/documents/profiles/$(targetProfileId)/followers/$(followerProfileId));
+    }
+
+    function isValidPublicUser(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'displayNameLower', 'username',
+          'bio', 'photoURL', 'searchable', 'onboardingCompleted',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'ownerUid', 'displayName', 'displayNameLower', 'username',
+          'bio', 'photoURL', 'searchable', 'onboardingCompleted',
+          'followersCount', 'followingCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && (!('ownerUid' in data) || isValidId(data.ownerUid))
+        && isValidString(data.displayName, 1, 80)
+        && isValidString(data.displayNameLower, 1, 80)
+        && isValidUsername(data.username)
+        && isValidString(data.bio, 0, 160)
+        && isValidPhotoUrl(data.photoURL)
+        && data.searchable is bool
+        && data.onboardingCompleted is bool
+        && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0))
+        && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'dateOfBirth', 'accountStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'dateOfBirth', 'accountStatus', 'activeProfileId', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 254)
+        && isValidDateOfBirth(data.dateOfBirth)
+        && data.accountStatus in ['active', 'deleted']
+        && (!('activeProfileId' in data) || isValidId(data.activeProfileId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountProfile(data, ownerUid, profileId) {
+      return data.keys().hasAll([
+          'profileId', 'ownerUid', 'displayName', 'displayNameLower', 'username',
+          'bio', 'photoURL', 'searchable', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'profileId', 'ownerUid', 'displayName', 'displayNameLower', 'username',
+          'bio', 'photoURL', 'searchable', 'hasPin', 'profilePinHash',
+          'followersCount', 'followingCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.profileId == profileId
+        && data.ownerUid == ownerUid
+        && isValidId(data.profileId)
+        && isValidId(data.ownerUid)
+        && isValidString(data.displayName, 1, 80)
+        && isValidString(data.displayNameLower, 1, 80)
+        && isValidUsername(data.username)
+        && isValidString(data.bio, 0, 160)
+        && isValidPhotoUrl(data.photoURL)
+        && data.searchable is bool
+        && (!('hasPin' in data) || data.hasPin is bool)
+        && (
+          !('profilePinHash' in data)
+          || (
+            data.profilePinHash is string
+            && data.profilePinHash.size() <= 128
+            && data.profilePinHash.matches('^$|^[a-f0-9]{32}:[a-f0-9]{64}$')
+          )
+        )
+        && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0))
+        && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFollowEdge(data, edgeProfileId) {
+      return data.keys().hasAll(['profileId', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['profileId', 'ownerUid', 'createdAt'])
+        && data.profileId == edgeProfileId
+        && isValidId(data.profileId)
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFollowRequest(data, fromProfileId) {
+      return data.keys().hasAll([
+          'fromProfileId', 'fromOwnerUid', 'fullName', 'username', 'photoUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'fromProfileId', 'fromOwnerUid', 'fullName', 'username', 'photoUrl', 'createdAt'
+        ])
+        && data.fromProfileId == fromProfileId
+        && isValidId(data.fromProfileId)
+        && isValidId(data.fromOwnerUid)
+        && data.fromOwnerUid == request.auth.uid
+        && isValidString(data.fullName, 1, 80)
+        && isValidUsername(data.username)
+        && isValidPhotoUrl(data.photoUrl)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSentFollowRequest(data, fromProfileId, targetProfileId) {
+      return data.keys().hasAll([
+          'targetProfileId', 'targetOwnerUid', 'fromProfileId', 'fromOwnerUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'targetProfileId', 'targetOwnerUid', 'fromProfileId', 'fromOwnerUid', 'createdAt'
+        ])
+        && data.targetProfileId == targetProfileId
+        && data.fromProfileId == fromProfileId
+        && isValidId(data.targetProfileId)
+        && isValidId(data.targetOwnerUid)
+        && isValidId(data.fromProfileId)
+        && isValidId(data.fromOwnerUid)
+        && data.fromOwnerUid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCountIncrement(newVal, data, key) {
+      return newVal is int
+        && newVal >= 1
+        && (
+          (!(key in data) && newVal == 1)
+          || (key in data && data[key] is int && data[key] >= 0 && newVal == data[key] + 1)
+        );
+    }
+
+    function isValidCountDecrement(newVal, data, key) {
+      return newVal is int
+        && newVal >= 0
+        && key in data
+        && data[key] is int
+        && data[key] >= 1
+        && newVal == data[key] - 1;
+    }
+
+    function isValidUsernameClaim(data, username) {
+      return data.keys().hasAll(['username', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['username', 'uid', 'createdAt'])
+        && data.username == username
+        && isValidUsername(data.username)
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBlock(data, blockerId, blockedUserId) {
+      return data.keys().hasAll([
+          'blockerId', 'blockedUserId', 'blockedDisplayName',
+          'blockedUsername', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'blockerId', 'blockedUserId', 'blockedDisplayName',
+          'blockedUsername', 'createdAt'
+        ])
+        && data.blockerId == blockerId
+        && data.blockedUserId == blockedUserId
+        && blockerId != blockedUserId
+        && isValidId(data.blockerId)
+        && isValidId(data.blockedUserId)
+        && isValidString(data.blockedDisplayName, 1, 80)
+        && isValidUsername(data.blockedUsername)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChat(data, chatId) {
+      return data.keys().hasAll([
+          'chatId', 'participants', 'participantA', 'participantB',
+          'participantAName', 'participantAUsername', 'participantAPhoto',
+          'participantBName', 'participantBUsername', 'participantBPhoto',
+          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+          'readAtByA', 'readAtByB', 'unreadCountA', 'unreadCountB',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'chatId', 'participants', 'participantA', 'participantB',
+          'participantAOwner', 'participantBOwner', 'participantOwners',
+          'participantAName', 'participantAUsername', 'participantAPhoto',
+          'participantBName', 'participantBUsername', 'participantBPhoto',
+          'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+          'readAtByA', 'readAtByB', 'unreadCountA', 'unreadCountB',
+          'deletedBy', 'clearedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.chatId == chatId
+        && isValidChatId(data.chatId)
+        && data.participants is list
+        && data.participants.size() == 2
+        && data.participants[0] is string
+        && data.participants[1] is string
+        && data.participantA is string
+        && data.participantB is string
+        && isValidId(data.participantA)
+        && isValidId(data.participantB)
+        && data.participantA < data.participantB
+        && data.participants[0] == data.participantA
+        && data.participants[1] == data.participantB
+        && data.chatId == data.participantA + '_' + data.participantB
+        && (!('participantAOwner' in data) || isValidId(data.participantAOwner))
+        && (!('participantBOwner' in data) || isValidId(data.participantBOwner))
+        && (
+          !('participantOwners' in data)
+          || (
+            data.participantOwners is list
+            && data.participantOwners.size() == 2
+            && isValidId(data.participantOwners[0])
+            && isValidId(data.participantOwners[1])
+          )
+        )
+        && isValidString(data.participantAName, 1, 80)
+        && isValidUsername(data.participantAUsername)
+        && isValidPhotoUrl(data.participantAPhoto)
+        && isValidString(data.participantBName, 1, 80)
+        && isValidUsername(data.participantBUsername)
+        && isValidPhotoUrl(data.participantBPhoto)
+        && isValidString(data.lastMessageText, 0, 2000)
+        && isValidString(data.lastMessageSenderId, 0, 128)
+        && (data.lastMessageSenderId == '' || data.lastMessageSenderId == data.participantA || data.lastMessageSenderId == data.participantB)
+        && data.lastMessageAt is timestamp
+        && (data.readAtByA == null || data.readAtByA is timestamp)
+        && (data.readAtByB == null || data.readAtByB is timestamp)
+        && data.unreadCountA is int
+        && data.unreadCountA >= 0
+        && data.unreadCountB is int
+        && data.unreadCountB >= 0
+        && (!('deletedBy' in data) || (data.deletedBy is list && data.deletedBy.size() <= 10))
+        && (!('clearedAt' in data) || (data.clearedAt is map && data.clearedAt.size() <= 10))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttachmentFields(data) {
+      return (!('type' in data) || data.type in ['text', 'image', 'file', 'audio'])
+        && (!('fileUrl' in data) || (isValidString(data.fileUrl, 8, 2048) && data.fileUrl.matches('^https://.*')))
+        && (!('fileName' in data) || isValidString(data.fileName, 1, 255))
+        && (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 1 && data.fileSize <= 10485760))
+        && (!('duration' in data) || (data.duration is int && data.duration >= 0 && data.duration <= 180))
+        && (!('mimeType' in data) || isValidString(data.mimeType, 1, 128));
+    }
+
+    function isValidMessagePayload(data) {
+      return (
+        ((!('type' in data) || data.type == 'text')
+          && isValidString(data.text, 1, 2000))
+        ||
+        (('type' in data && data.type in ['image', 'file'])
+          && isValidString(data.text, 0, 2000)
+          && 'fileUrl' in data
+          && 'fileName' in data
+          && 'fileSize' in data
+          && 'mimeType' in data)
+        ||
+        (('type' in data && data.type == 'audio')
+          && isValidString(data.text, 0, 2000)
+          && 'fileUrl' in data
+          && 'duration' in data
+          && 'mimeType' in data)
+      );
+    }
+
+    function isValidMessage(data, chatId, messageId) {
+      return data.keys().hasAll([
+          'messageId', 'chatId', 'senderId', 'text', 'isSeen', 'createdAt', 'readAt'
+        ])
+        && data.keys().hasOnly([
+          'messageId', 'chatId', 'senderId', 'receiverId', 'text',
+          'type', 'fileUrl', 'fileName', 'fileSize', 'duration', 'mimeType',
+          'status', 'isSeen', 'isEdited', 'editedAt', 'deletedFor',
+          'createdAt', 'readAt'
+        ])
+        && data.messageId == messageId
+        && data.chatId == chatId
+        && isValidId(data.messageId)
+        && isValidChatId(data.chatId)
+        && isValidId(data.senderId)
+        && (!('receiverId' in data) || isValidId(data.receiverId))
+        && isValidAttachmentFields(data)
+        && isValidMessagePayload(data)
+        && (!('status' in data) || data.status in ['sent', 'delivered', 'seen'])
+        && data.isSeen is bool
+        && (!('isEdited' in data) || data.isEdited is bool)
+        && (!('editedAt' in data) || data.editedAt == null || data.editedAt is timestamp)
+        && (!('deletedFor' in data) || (data.deletedFor is list && data.deletedFor.size() <= 10))
+        && data.createdAt is timestamp
+        && (data.readAt == null || data.readAt is timestamp);
+    }
+
+    function isMarkDeliveredMessageAction() {
+      return (!('status' in existing()) || existing().status == 'sent')
+        && existing().isSeen == false
+        && incoming().status == 'delivered'
+        && incoming().isSeen == false
+        && incoming().readAt == existing().readAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+    }
+
+    function isMarkSeenMessageAction() {
+      return (!('status' in existing()) || existing().status in ['sent', 'delivered'])
+        && incoming().status == 'seen'
+        && incoming().isSeen == true
+        && incoming().readAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isSeen', 'readAt']);
+    }
+
+    function isEditMessageAction(parentChat) {
+      return isMyProfileInChat(existing().senderId, parentChat)
+        && (!('type' in existing()) || existing().type == 'text')
+        && request.time <= existing().createdAt + duration.value(48, 'h')
+        && isValidString(incoming().text, 1, 2000)
+        && incoming().isEdited == true
+        && incoming().editedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt']);
+    }
+
+    function isDeleteForMeMessageAction() {
+      return incoming().deletedFor is list
+        && incoming().deletedFor.size() <= 10
+        && incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor']);
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll([
+          'reportId', 'reporterId', 'reportedUserId', 'chatId',
+          'reason', 'details', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reportId', 'reporterId', 'reportedUserId', 'chatId',
+          'reason', 'details', 'status', 'createdAt'
+        ])
+        && data.reportId == reportId
+        && isValidId(data.reportId)
+        && isValidId(data.reporterId)
+        && isValidId(data.reportedUserId)
+        && isValidString(data.chatId, 0, 260)
+        && data.reason in ['spam', 'harassment', 'impersonation', 'inappropriate_content', 'other']
+        && isValidString(data.details, 0, 500)
+        && data.status in ['open', 'reviewed']
+        && data.createdAt is timestamp;
+    }
+
+    // Chat update action checks
+    function isImmutableChatIdentity() {
+      return incoming().chatId == existing().chatId
+        && incoming().participants == existing().participants
+        && incoming().participantA == existing().participantA
+        && incoming().participantB == existing().participantB
+        && (!('participantAOwner' in existing()) || incoming().participantAOwner == existing().participantAOwner)
+        && (!('participantBOwner' in existing()) || incoming().participantBOwner == existing().participantBOwner)
+        && (!('participantOwners' in existing()) || incoming().participantOwners == existing().participantOwners)
+        && incoming().createdAt == existing().createdAt;
+    }
+
+    function isSendMessageAction() {
+      return isMyProfileInChat(incoming().lastMessageSenderId, existing())
+        && incoming().lastMessageAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageText.size() >= 1
+        && (
+          (incoming().lastMessageSenderId == existing().participantA
+            && incoming().readAtByA == request.time
+            && incoming().unreadCountA == 0
+            && incoming().unreadCountB == existing().unreadCountB + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+              'readAtByA', 'unreadCountA', 'unreadCountB', 'updatedAt'
+            ])
+          )
+          ||
+          (incoming().lastMessageSenderId == existing().participantB
+            && incoming().readAtByB == request.time
+            && incoming().unreadCountB == 0
+            && incoming().unreadCountA == existing().unreadCountA + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+              'readAtByB', 'unreadCountA', 'unreadCountB', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function isMarkReadAction() {
+      return incoming().updatedAt == request.time
+        && (
+          (isMyProfileInChat(existing().participantA, existing())
+            && incoming().readAtByA == request.time
+            && incoming().unreadCountA == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'readAtByA', 'unreadCountA', 'updatedAt'
+            ])
+          )
+          ||
+          (isMyProfileInChat(existing().participantB, existing())
+            && incoming().readAtByB == request.time
+            && incoming().unreadCountB == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'readAtByB', 'unreadCountB', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function isSyncProfileAction() {
+      return incoming().updatedAt == request.time
+        && (
+          (isMyProfileInChat(existing().participantA, existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'participantAName', 'participantAUsername', 'participantAPhoto', 'updatedAt'
+            ])
+          )
+          ||
+          (isMyProfileInChat(existing().participantB, existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'participantBName', 'participantBUsername', 'participantBPhoto', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function isDeleteChatForMeAction() {
+      return incoming().updatedAt == request.time
+        && incoming().deletedBy is list
+        && incoming().deletedBy.size() <= 10
+        && incoming().clearedAt is map
+        && incoming().clearedAt.size() <= 10
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deletedBy', 'clearedAt', 'updatedAt'
+        ]);
+    }
+
+    // 1. Atomic unique username registry (single-doc get allowed for live availability checks; listing blocked)
+    match /usernames/{username} {
+      allow get: if isValidUsername(username);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidUsername(username)
+        && isValidUsernameClaim(incoming(), username)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidUsername(username)
+        && existing().uid == request.auth.uid;
+    }
+
+    // 2. Public non-PII user directory
+    match /publicUsers/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId);
+      allow list: if isVerifiedUser()
+        && resource.data.searchable == true
+        && request.query.limit != null
+        && request.query.limit <= 25;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidPublicUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('followersCount' in incoming()) || incoming().followersCount == 0)
+        && (!('followingCount' in incoming()) || incoming().followingCount == 0)
+        && (
+          (userId == request.auth.uid && (!('ownerUid' in incoming()) || incoming().ownerUid == request.auth.uid))
+          || (
+            'ownerUid' in incoming()
+            && incoming().ownerUid == request.auth.uid
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/profiles/$(userId))
+          )
+        )
+        && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+        && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidPublicUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && (
+          (!('ownerUid' in existing()) && (!('ownerUid' in incoming()) || incoming().ownerUid == request.auth.uid))
+          || ('ownerUid' in existing() && incoming().ownerUid == existing().ownerUid)
+        )
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (
+              userId == request.auth.uid
+              || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'displayNameLower', 'username', 'bio',
+              'photoURL', 'searchable', 'onboardingCompleted', 'ownerUid', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+            && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt'])
+            && (
+              isValidCountIncrement(incoming().followingCount, existing(), 'followingCount')
+              || (
+                (
+                  userId == request.auth.uid
+                  || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+                )
+                && isValidCountDecrement(incoming().followingCount, existing(), 'followingCount')
+              )
+            )
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
+            && (
+              isValidCountIncrement(incoming().followersCount, existing(), 'followersCount')
+              || isValidCountDecrement(incoming().followersCount, existing(), 'followersCount')
+            )
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && (
+          userId == request.auth.uid
+          || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+        );
+    }
+
+    // 3. Owner-only private user PII (email and date of birth)
+    match /userPrivate/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'dateOfBirth', 'accountStatus', 'activeProfileId', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+    }
+
+    // 4. Owner-only block list
+    match /users/{userId}/blocks/{blockedUserId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(blockedUserId);
+      allow list: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && resource.data.blockerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(blockedUserId)
+        && isValidBlock(incoming(), userId, blockedUserId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/publicUsers/$(blockedUserId));
+      allow update: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(blockedUserId);
+    }
+
+    // 4b. Owner-only multi-profile subcollection (up to 3 profiles per account)
+    match /users/{userId}/profiles/{profileId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(profileId);
+      allow list: if isVerifiedOwner(userId)
+        && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(profileId)
+        && isValidAccountProfile(incoming(), userId, profileId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('followersCount' in incoming()) || incoming().followersCount == 0)
+        && (!('followingCount' in incoming()) || incoming().followingCount == 0)
+        && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+        && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == userId;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(profileId)
+        && isValidAccountProfile(incoming(), userId, profileId)
+        && incoming().profileId == existing().profileId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerifiedOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'displayNameLower', 'username', 'bio',
+              'photoURL', 'searchable', 'hasPin', 'profilePinHash', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+            && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == userId
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt'])
+            && (
+              isValidCountIncrement(incoming().followingCount, existing(), 'followingCount')
+              || (
+                isVerifiedOwner(userId)
+                && isValidCountDecrement(incoming().followingCount, existing(), 'followingCount')
+              )
+            )
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
+            && (
+              isValidCountIncrement(incoming().followersCount, existing(), 'followersCount')
+              || isValidCountDecrement(incoming().followersCount, existing(), 'followersCount')
+            )
+          )
+        );
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(profileId);
+    }
+
+    // 4c. Per-profile followers / following & followRequests subcollections (strictly keyed by activeProfileId)
+    match /profiles/{profileId}/followRequests/{fromProfileId} {
+      allow get: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(fromProfileId)
+        && (
+          ownerMatchesPublicUser(fromProfileId, request.auth.uid)
+          || ownerMatchesPublicUser(profileId, request.auth.uid)
+        );
+      allow list: if isVerifiedUser()
+        && isValidId(profileId)
+        && ownerMatchesPublicUser(profileId, request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(fromProfileId)
+        && profileId != fromProfileId
+        && isValidFollowRequest(incoming(), fromProfileId)
+        && incoming().createdAt == request.time
+        && ownerMatchesPublicUser(fromProfileId, request.auth.uid)
+        && exists(/databases/$(database)/documents/publicUsers/$(profileId))
+        && !exists(/databases/$(database)/documents/profiles/$(profileId)/followers/$(fromProfileId))
+        && existsAfter(/databases/$(database)/documents/profiles/$(fromProfileId)/sentFollowRequests/$(profileId));
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(fromProfileId)
+        && (
+          existing().fromOwnerUid == request.auth.uid
+          || ownerMatchesPublicUser(profileId, request.auth.uid)
+        )
+        && !existsAfter(/databases/$(database)/documents/profiles/$(fromProfileId)/sentFollowRequests/$(profileId));
+    }
+
+    match /profiles/{profileId}/sentFollowRequests/{targetProfileId} {
+      allow get: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(targetProfileId)
+        && (
+          ownerMatchesPublicUser(profileId, request.auth.uid)
+          || ownerMatchesPublicUser(targetProfileId, request.auth.uid)
+        );
+      allow list: if isVerifiedUser()
+        && isValidId(profileId)
+        && ownerMatchesPublicUser(profileId, request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(targetProfileId)
+        && profileId != targetProfileId
+        && isValidSentFollowRequest(incoming(), profileId, targetProfileId)
+        && incoming().createdAt == request.time
+        && ownerMatchesPublicUser(profileId, request.auth.uid)
+        && exists(/databases/$(database)/documents/publicUsers/$(targetProfileId))
+        && existsAfter(/databases/$(database)/documents/profiles/$(targetProfileId)/followRequests/$(profileId));
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(targetProfileId)
+        && (
+          existing().fromOwnerUid == request.auth.uid
+          || ownerMatchesPublicUser(targetProfileId, request.auth.uid)
+        )
+        && !existsAfter(/databases/$(database)/documents/profiles/$(targetProfileId)/followRequests/$(profileId));
+    }
+
+    match /profiles/{profileId}/followers/{followerProfileId} {
+      allow get: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(followerProfileId);
+      allow list: if isVerifiedUser()
+        && isValidId(profileId)
+        && exists(/databases/$(database)/documents/publicUsers/$(profileId));
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(followerProfileId)
+        && profileId != followerProfileId
+        && isValidFollowEdge(incoming(), followerProfileId)
+        && incoming().createdAt == request.time
+        && ownerMatchesPublicUser(profileId, request.auth.uid)
+        && exists(/databases/$(database)/documents/profiles/$(profileId)/followRequests/$(followerProfileId))
+        && incoming().ownerUid == get(/databases/$(database)/documents/profiles/$(profileId)/followRequests/$(followerProfileId)).data.fromOwnerUid
+        && !existsAfter(/databases/$(database)/documents/profiles/$(profileId)/followRequests/$(followerProfileId))
+        && existsAfter(/databases/$(database)/documents/profiles/$(followerProfileId)/following/$(profileId));
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(followerProfileId)
+        && existing().ownerUid == request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/profiles/$(followerProfileId)/following/$(profileId));
+    }
+
+    match /profiles/{profileId}/following/{targetProfileId} {
+      allow get: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(targetProfileId);
+      allow list: if isVerifiedUser()
+        && isValidId(profileId)
+        && exists(/databases/$(database)/documents/publicUsers/$(profileId));
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(targetProfileId)
+        && profileId != targetProfileId
+        && isValidFollowEdge(incoming(), targetProfileId)
+        && incoming().createdAt == request.time
+        && ownerMatchesPublicUser(targetProfileId, request.auth.uid)
+        && exists(/databases/$(database)/documents/profiles/$(targetProfileId)/followRequests/$(profileId))
+        && incoming().ownerUid == get(/databases/$(database)/documents/profiles/$(targetProfileId)/followRequests/$(profileId)).data.fromOwnerUid
+        && !existsAfter(/databases/$(database)/documents/profiles/$(targetProfileId)/followRequests/$(profileId))
+        && existsAfter(/databases/$(database)/documents/profiles/$(targetProfileId)/followers/$(profileId));
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(profileId)
+        && isValidId(targetProfileId)
+        && existing().ownerUid == request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/profiles/$(targetProfileId)/followers/$(profileId));
+    }
+
+    // 5. 1-on-1 Chats restricted strictly to the 2 participants
+    match /chats/{chatId} {
+      allow get: if isVerifiedUser() && isValidChatId(chatId) && isParticipantData(existing());
+      allow list: if isVerifiedUser()
+        && (
+          request.auth.uid in resource.data.participants
+          || request.auth.uid in resource.data.participantOwners
+        );
+      allow create: if isVerifiedUser()
+        && isValidChatId(chatId)
+        && isValidChat(incoming(), chatId)
+        && isParticipantData(incoming())
+        && 'participantAOwner' in incoming()
+        && 'participantBOwner' in incoming()
+        && 'participantOwners' in incoming()
+        && incoming().participantOwners[0] == incoming().participantAOwner
+        && incoming().participantOwners[1] == incoming().participantBOwner
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time
+        && incoming().lastMessageText == ''
+        && incoming().lastMessageSenderId == ''
+        && incoming().unreadCountA == 0
+        && incoming().unreadCountB == 0
+        && (incoming().readAtByA == null || incoming().readAtByA == request.time)
+        && (incoming().readAtByB == null || incoming().readAtByB == request.time)
+        && exists(/databases/$(database)/documents/publicUsers/$(incoming().participantA))
+        && exists(/databases/$(database)/documents/publicUsers/$(incoming().participantB))
+        && ownerMatchesPublicUser(incoming().participantA, incoming().participantAOwner)
+        && ownerMatchesPublicUser(incoming().participantB, incoming().participantBOwner)
+        && !isBlockedBetween(
+          incoming().participantAOwner,
+          incoming().participantA,
+          incoming().participantBOwner,
+          incoming().participantB
+        )
+        && (
+          (incoming().participantAOwner == request.auth.uid
+            && isFollowingProfile(incoming().participantA, incoming().participantB))
+          || (incoming().participantBOwner == request.auth.uid
+            && isFollowingProfile(incoming().participantB, incoming().participantA))
+        );
+      allow update: if isVerifiedUser()
+        && isValidChatId(chatId)
+        && isValidChat(incoming(), chatId)
+        && isParticipantData(existing())
+        && isImmutableChatIdentity()
+        && (
+          (isSendMessageAction()
+            && !isBlockedBetween(
+              existing().get('participantAOwner', existing().participantA),
+              existing().participantA,
+              existing().get('participantBOwner', existing().participantB),
+              existing().participantB
+            )
+            && (
+              (incoming().lastMessageSenderId == existing().participantA
+                && isFollowingProfile(existing().participantA, existing().participantB))
+              || (incoming().lastMessageSenderId == existing().participantB
+                && isFollowingProfile(existing().participantB, existing().participantA))
+            )
+          )
+          || isMarkReadAction()
+          || isSyncProfileAction()
+          || isDeleteChatForMeAction()
+        );
+      allow delete: if isVerifiedUser() && isValidChatId(chatId) && isParticipantData(existing());
+
+      // 6. Messages subcollection (Master Gate checks parent /chats/{chatId})
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser()
+          && isValidChatId(chatId)
+          && isValidId(messageId)
+          && isParticipantData(get(/databases/$(database)/documents/chats/$(chatId)).data);
+        allow list: if isVerifiedUser()
+          && isParticipantData(get(/databases/$(database)/documents/chats/$(chatId)).data)
+          && request.query.limit != null
+          && request.query.limit <= 100;
+        allow create: if isVerifiedUser()
+          && isValidChatId(chatId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), chatId, messageId)
+          && 'status' in incoming()
+          && incoming().status == 'sent'
+          && incoming().isSeen == false
+          && incoming().createdAt == request.time
+          && incoming().readAt == null
+          && isParticipantData(get(/databases/$(database)/documents/chats/$(chatId)).data)
+          && isMyProfileInChat(incoming().senderId, get(/databases/$(database)/documents/chats/$(chatId)).data)
+          && (
+            !('receiverId' in incoming())
+            || (
+              incoming().receiverId != incoming().senderId
+              && (
+                incoming().receiverId == get(/databases/$(database)/documents/chats/$(chatId)).data.participantA
+                || incoming().receiverId == get(/databases/$(database)/documents/chats/$(chatId)).data.participantB
+              )
+            )
+          )
+          && !isBlockedBetween(
+            get(/databases/$(database)/documents/chats/$(chatId)).data.get('participantAOwner', get(/databases/$(database)/documents/chats/$(chatId)).data.participantA),
+            get(/databases/$(database)/documents/chats/$(chatId)).data.participantA,
+            get(/databases/$(database)/documents/chats/$(chatId)).data.get('participantBOwner', get(/databases/$(database)/documents/chats/$(chatId)).data.participantB),
+            get(/databases/$(database)/documents/chats/$(chatId)).data.participantB
+          )
+          && (
+            (incoming().senderId == get(/databases/$(database)/documents/chats/$(chatId)).data.participantA
+              && isFollowingProfile(
+                incoming().senderId,
+                get(/databases/$(database)/documents/chats/$(chatId)).data.participantB
+              ))
+            || (incoming().senderId == get(/databases/$(database)/documents/chats/$(chatId)).data.participantB
+              && isFollowingProfile(
+                incoming().senderId,
+                get(/databases/$(database)/documents/chats/$(chatId)).data.participantA
+              ))
+          )
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageAt == request.time
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageSenderId == incoming().senderId;
+        allow update: if isVerifiedUser()
+          && isValidChatId(chatId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), chatId, messageId)
+          && isParticipantData(get(/databases/$(database)/documents/chats/$(chatId)).data)
+          && incoming().messageId == existing().messageId
+          && incoming().chatId == existing().chatId
+          && incoming().senderId == existing().senderId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (!isMyProfileInChat(existing().senderId, get(/databases/$(database)/documents/chats/$(chatId)).data)
+              && incoming().text == existing().text
+              && (isMarkDeliveredMessageAction() || isMarkSeenMessageAction())
+            )
+            || isEditMessageAction(get(/databases/$(database)/documents/chats/$(chatId)).data)
+            || isDeleteForMeMessageAction()
+          );
+        allow delete: if isVerifiedUser()
+          && isValidChatId(chatId)
+          && isValidId(messageId)
+          && isParticipantData(get(/databases/$(database)/documents/chats/$(chatId)).data)
+          && isMyProfileInChat(existing().senderId, get(/databases/$(database)/documents/chats/$(chatId)).data);
+      }
+    }
+
+    // 7. Safety / abuse reports (immutable, owner-readable only)
+    match /reports/{reportId} {
+      allow get: if isVerifiedUser() && isValidId(reportId) && existing().reporterId == request.auth.uid;
+      allow list: if isVerifiedUser() && resource.data.reporterId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && incoming().reporterId == request.auth.uid
+        && incoming().reportedUserId != request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/publicUsers/$(incoming().reportedUserId));
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

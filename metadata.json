@@ -1,0 +1,6 @@
+{
+  "name": "Relay",
+  "description": "Instant, private messaging. Mobile-first 1-on-1 real-time chat app with Firebase Auth, Cloud Firestore, read receipts, and offline caching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

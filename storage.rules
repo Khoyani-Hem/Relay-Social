@@ -1,0 +1,55 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Only signed-in users who are verified participants of the 1-on-1 chat can read/upload attachments.
+    function isSignedInVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isChatParticipant(chatId) {
+      // Note: Primary profile chats contain request.auth.uid in chatId.
+      // For secondary profiles (separate profileId), update in Firebase Console
+      // if Storage attachments are used in secondary profile chats.
+      return chatId.matches('^([a-zA-Z0-9_-]+)_([a-zA-Z0-9_-]+)$')
+        && (
+          chatId.split('_')[0] == request.auth.uid
+          || chatId.split('_')[1] == request.auth.uid
+        );
+    }
+
+    function isAllowedContentType() {
+      return request.resource.contentType.matches('^image/(png|jpeg|gif|webp)$')
+        || request.resource.contentType.matches('^audio/(webm|mp4|x-m4a|mpeg|ogg|wav)(;.*)?$')
+        || request.resource.contentType in [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-powerpoint',
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'text/plain',
+          'text/csv',
+          'application/json',
+          'application/zip',
+          'application/x-zip-compressed',
+          'application/octet-stream'
+        ];
+    }
+
+    match /chats/{chatId}/{fileName} {
+      allow read: if isSignedInVerified() && isChatParticipant(chatId);
+      allow create, update: if isSignedInVerified()
+        && isChatParticipant(chatId)
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && isAllowedContentType();
+      allow delete: if isSignedInVerified() && isChatParticipant(chatId);
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

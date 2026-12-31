@@ -1,0 +1,741 @@
+{
+  "entities": {
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Publicly searchable user profile without PII (no email, no password, no DOB).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID that owns this profile (equals uid for legacy primary profiles)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "displayNameLower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "searchable": {
+          "type": "boolean",
+          "description": "Whether this user appears in user search."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the user has completed the initial profile setup step."
+        },
+        "followersCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cached count of profiles following this profile."
+        },
+        "followingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cached count of profiles this profile follows."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "displayNameLower",
+        "username",
+        "bio",
+        "photoURL",
+        "searchable",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-only private user account record holding PII (email and date of birth).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "dateOfBirth": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "deleted"]
+        },
+        "activeProfileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "dateOfBirth",
+        "accountStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Atomic uniqueness reservation mapping a lowercase @username to its owning UID.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["username", "uid", "createdAt"]
+    },
+    "AccountProfile": {
+      "title": "AccountProfile",
+      "description": "One of up to 3 selectable profiles owned by a single Firebase Auth account.",
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "displayNameLower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "searchable": {
+          "type": "boolean"
+        },
+        "hasPin": {
+          "type": "boolean",
+          "description": "Whether this profile is protected by an optional 6-10 digit numeric PIN."
+        },
+        "profilePinHash": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-f0-9]{32}:[a-f0-9]{64}$",
+          "description": "Salted SHA-256 hash of the optional numeric profile PIN (never plain text)."
+        },
+        "followersCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of profiles following this profile."
+        },
+        "followingCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of profiles this profile follows."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "profileId",
+        "ownerUid",
+        "displayName",
+        "displayNameLower",
+        "username",
+        "bio",
+        "photoURL",
+        "searchable",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Record of a user blocked by the owner.",
+      "type": "object",
+      "properties": {
+        "blockerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blockedUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blockedDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "blockedUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "blockerId",
+        "blockedUserId",
+        "blockedDisplayName",
+        "blockedUsername",
+        "createdAt"
+      ]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "One-on-one chat thread strictly restricted to two participants.",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Exactly two sorted participant UIDs."
+        },
+        "participantA": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantB": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantAOwner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID owning participantA's profile."
+        },
+        "participantBOwner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID owning participantB's profile."
+        },
+        "participantOwners": {
+          "type": "array",
+          "description": "Two-element list [participantAOwner, participantBOwner] enabling owner-scoped queries for secondary profiles."
+        },
+        "participantAName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "participantAUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "participantAPhoto": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "participantBName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "participantBUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "participantBPhoto": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "readAtByA": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "readAtByB": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "unreadCountA": {
+          "type": "integer"
+        },
+        "unreadCountB": {
+          "type": "integer"
+        },
+        "deletedBy": {
+          "type": "array",
+          "description": "Profile IDs that deleted/hid this chat on their own side."
+        },
+        "clearedAt": {
+          "type": "object",
+          "description": "Map of profileId to timestamp when the chat was cleared on that user's side."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "chatId",
+        "participants",
+        "participantA",
+        "participantB",
+        "participantAName",
+        "participantAUsername",
+        "participantAPhoto",
+        "participantBName",
+        "participantBUsername",
+        "participantBPhoto",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageAt",
+        "readAtByA",
+        "readAtByB",
+        "unreadCountA",
+        "unreadCountB",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Single text, image, file, or voice audio message inside a 1-on-1 chat.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Profile ID of the intended recipient."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "image", "file", "audio"],
+          "description": "Message payload type: text, image, file, or audio."
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^https://.*$",
+          "description": "Firebase Storage HTTPS download URL for image/file/audio messages."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Original sanitized file name for image/file messages."
+        },
+        "fileSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760,
+          "description": "File size in bytes (max 10 MB)."
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 180,
+          "description": "Voice recording duration in seconds (max 2 minutes)."
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "MIME type of the attached image, file, or audio."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "delivered", "seen"],
+          "description": "Delivery state of the message: sent, delivered, or seen."
+        },
+        "isSeen": {
+          "type": "boolean"
+        },
+        "isEdited": {
+          "type": "boolean",
+          "description": "True if the sender edited this text message within 48 hours."
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last edit."
+        },
+        "deletedFor": {
+          "type": "array",
+          "description": "Profile IDs that hid this message for themselves only."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messageId",
+        "chatId",
+        "senderId",
+        "text",
+        "isSeen",
+        "createdAt",
+        "readAt"
+      ]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User safety report submitted against another user.",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportedUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "maxLength": 260
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["spam", "harassment", "impersonation", "inappropriate_content", "other"]
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "reportId",
+        "reporterId",
+        "reportedUserId",
+        "chatId",
+        "reason",
+        "details",
+        "status",
+        "createdAt"
+      ]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "Per-profile follow relationship edge stored under followers/following subcollections.",
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID that owns the follower profile executing this follow."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["profileId", "ownerUid", "createdAt"]
+    },
+    "FollowRequest": {
+      "title": "FollowRequest",
+      "description": "Pending incoming follow request stored under the target profile until accepted or declined.",
+      "type": "object",
+      "properties": {
+        "fromProfileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fromProfileId", "fromOwnerUid", "fullName", "username", "photoUrl", "createdAt"]
+    },
+    "SentFollowRequest": {
+      "title": "SentFollowRequest",
+      "description": "Sender-side mirror of an outgoing pending follow request enabling private outgoing status tracking.",
+      "type": "object",
+      "properties": {
+        "targetProfileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromProfileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["targetProfileId", "targetOwnerUid", "fromProfileId", "fromOwnerUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicUsers/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUser" },
+      "description": "Non-PII searchable user directory."
+    },
+    "/userPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only private PII (email and date of birth) and account state."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Atomic unique username registry mapping handle to owning UID."
+    },
+    "/users/{userId}/blocks/{blockedUserId}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Owner-only list of blocked users."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/AccountProfile" },
+      "description": "Owner-only subcollection storing up to 3 switchable profiles per account."
+    },
+    "/profiles/{profileId}/followers/{followerProfileId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Per-profile followers subcollection keyed by activeProfileId."
+    },
+    "/profiles/{profileId}/following/{targetProfileId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Per-profile following subcollection keyed by target profileId."
+    },
+    "/profiles/{profileId}/followRequests/{fromProfileId}": {
+      "schema": { "$ref": "#/entities/FollowRequest" },
+      "description": "Incoming pending follow requests awaiting acceptance or decline by the target profile owner."
+    },
+    "/profiles/{profileId}/sentFollowRequests/{targetProfileId}": {
+      "schema": { "$ref": "#/entities/SentFollowRequest" },
+      "description": "Outgoing pending follow requests mirrored privately under the sender profile."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "1-on-1 chat metadata restricted strictly to the two participants."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time messages inside a 1-on-1 chat with isSeen read receipts."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Immutable abuse/safety reports readable only by the reporter."
+    }
+  }
+}

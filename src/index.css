@@ -1,0 +1,124 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --color-accent: #6366f1;
+  --color-accent-hover: #818cf8;
+}
+
+:root {
+  --bg-canvas: #ffffff;
+  --bg-surface: #f3f4f6;
+  --bg-elevated: #ffffff;
+  --bg-bubble-in: #f3f4f6;
+  --bg-input: #f3f4f6;
+  --border-subtle: #e5e7eb;
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+}
+
+.dark {
+  --bg-canvas: #0d0f14;
+  --bg-surface: #161a23;
+  --bg-elevated: #161a23;
+  --bg-bubble-in: #222836;
+  --bg-input: #222836;
+  --border-subtle: #2a3142;
+  --text-primary: #f4f6fa;
+  --text-secondary: #94a3b8;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+.btn-primary-glow {
+  background-color: #6366f1;
+  color: #ffffff;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-primary-glow:hover:not(:disabled) {
+  background-color: #818cf8;
+  box-shadow: 0 0 20px rgba(129, 140, 248, 0.38);
+}
+
+.btn-primary-glow:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+@keyframes wizard-slide-forward {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes wizard-slide-backward {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.wizard-slide-forward {
+  animation: wizard-slide-forward 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wizard-slide-backward {
+  animation: wizard-slide-backward 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (display-mode: standalone) {
+  .pwa-install-ui {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
